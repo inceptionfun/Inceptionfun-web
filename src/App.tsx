@@ -180,7 +180,7 @@ export default function App() {
       {/* Perspective Synthwave Horizon Floor Grid behind footer */}
       <div
         aria-hidden="true"
-        className="synthwave-floor pointer-events-none fixed inset-x-0 bottom-0 z-0 h-44 opacity-60"
+        className="synthwave-floor pointer-events-none fixed inset-x-0 bottom-0 z-0 h-44 opacity-80"
       />
 
       <Footer onNavigate={handleNavigate} />

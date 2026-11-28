@@ -14,6 +14,7 @@ import {
   type SceneFilterState,
   type SceneSortOption,
 } from '../utils/sceneLogic';
+import { cardGlitchCssVars } from '../utils/glitchStyle';
 
 interface ExploreScenesViewProps {
   scenes: MetaverseScene[];
@@ -167,14 +168,16 @@ export const ExploreScenesView: React.FC<ExploreScenesViewProps> = ({
             </div>
           ) : (
             <div className="grid grid-cols-1 gap-5 sm:grid-cols-2" data-testid="scenes-grid">
-              {filteredScenes.map((scene) => {
+              {filteredScenes.map((scene, index) => {
                 const isFav = favorites.includes(scene.id);
                 const thumbUrl = thumbnails[scene.dioramaTheme];
                 return (
                   <article
                     key={scene.id}
+                    data-testid={`explore-card-${scene.id}`}
+                    style={cardGlitchCssVars(index, scene.id)}
                     onMouseEnter={() => setPreviewSceneId(scene.id)}
-                    className="cyber-panel group flex flex-col overflow-hidden rounded-xl transition-transform duration-200 hover:-translate-y-0.5 hover:border-cyan-400/60"
+                    className="cyber-panel explore-glitch-card group flex flex-col overflow-hidden rounded-xl"
                   >
                     {/* Retro Window Title Dots Bar matching Screenshot 2 */}
                     <div className="flex items-center justify-between border-b border-cyan-400/20 bg-[#0a0f28] px-3 py-1.5">
@@ -201,7 +204,7 @@ export const ExploreScenesView: React.FC<ExploreScenesViewProps> = ({
                       </button>
                     </div>
 
-                    {/* 3D Isometric Preview Image */}
+                    {/* 3D Isometric Preview Image with Chromatic Glitch Slices */}
                     <button
                       type="button"
                       onClick={() => onSelectScene(scene.id)}
@@ -209,21 +212,63 @@ export const ExploreScenesView: React.FC<ExploreScenesViewProps> = ({
                       aria-label={`Open 3D preview for ${scene.title}`}
                     >
                       {thumbUrl ? (
-                        <img
-                          src={thumbUrl}
-                          alt={`${scene.title} isometric 3D diorama`}
-                          referrerPolicy="no-referrer"
-                          className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
-                        />
+                        <>
+                          <img
+                            src={thumbUrl}
+                            alt={`${scene.title} isometric 3D diorama`}
+                            referrerPolicy="no-referrer"
+                            className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                          />
+                          <img
+                            src={thumbUrl}
+                            alt=""
+                            aria-hidden="true"
+                            referrerPolicy="no-referrer"
+                            className="explore-glitch-slice-cyan absolute inset-0 h-full w-full object-cover mix-blend-screen"
+                          />
+                          <img
+                            src={thumbUrl}
+                            alt=""
+                            aria-hidden="true"
+                            referrerPolicy="no-referrer"
+                            className="explore-glitch-slice-magenta absolute inset-0 h-full w-full object-cover mix-blend-screen"
+                          />
+                        </>
                       ) : (
-                        <IsometricFallbackArt
-                          accent={scene.accentHex}
-                          secondary={scene.secondaryHex}
-                          title={scene.title}
-                        />
+                        <>
+                          <IsometricFallbackArt
+                            accent={scene.accentHex}
+                            secondary={scene.secondaryHex}
+                            title={scene.title}
+                          />
+                          <div
+                            aria-hidden="true"
+                            className="explore-glitch-slice-cyan absolute inset-0 mix-blend-screen"
+                          >
+                            <IsometricFallbackArt
+                              accent="#38bdf8"
+                              secondary="#818cf8"
+                              title={`${scene.title}-cyan`}
+                            />
+                          </div>
+                          <div
+                            aria-hidden="true"
+                            className="explore-glitch-slice-magenta absolute inset-0 mix-blend-screen"
+                          >
+                            <IsometricFallbackArt
+                              accent="#ec4899"
+                              secondary="#a855f7"
+                              title={`${scene.title}-magenta`}
+                            />
+                          </div>
+                        </>
                       )}
+                      <div
+                        aria-hidden="true"
+                        className="explore-glitch-scan absolute inset-0"
+                      />
                       <div className="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-[#080d22] to-transparent" />
-                      <span className="pointer-events-none absolute right-2.5 bottom-2 rounded bg-[#070b1e]/90 px-2 py-0.5 text-[11px] font-medium text-cyan-200 border border-cyan-400/30">
+                      <span className="pointer-events-none absolute right-2.5 bottom-2 rounded border border-cyan-400/30 bg-[#070b1e]/90 px-2 py-0.5 text-[11px] font-medium text-cyan-200">
                         Open 3D Scene
                       </span>
                     </button>
@@ -234,7 +279,7 @@ export const ExploreScenesView: React.FC<ExploreScenesViewProps> = ({
                         <button
                           type="button"
                           onClick={() => onSelectScene(scene.id)}
-                          className="text-left font-display text-sm font-bold tracking-wide text-cyan-200 uppercase transition-colors hover:text-white"
+                          className="explore-glitch-title text-left font-display text-sm font-bold tracking-wide text-cyan-200 uppercase hover:text-white"
                         >
                           {scene.title}
                         </button>

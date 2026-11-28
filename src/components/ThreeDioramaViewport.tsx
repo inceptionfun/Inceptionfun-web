@@ -2,10 +2,15 @@ import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import {
   Camera,
   ChevronDown,
   ChevronUp,
+  Film,
   Layers,
   Maximize2,
   Minimize2,
@@ -16,7 +21,9 @@ import {
 } from 'lucide-react';
 import type { DioramaThemeId, SceneCameraPreset, ScenePropInfo } from '../data/scenes';
 import { buildDioramaForTheme, type BuiltDiorama } from '../three/dioramaBuilders';
+import { computeFilmGrainUniforms, FilmGrainShader } from '../three/filmGrainShader';
 import { createProceduralTexturePack, detectSoftwareWebGL } from '../three/proceduralMaterials';
+import { createRisingNeonParticles } from '../three/risingNeonParticles';
 
 export type LightingMood = 'synthwave' | 'studio' | 'cyberpunk';
 
@@ -60,6 +67,7 @@ export const ThreeDioramaViewport: React.FC<ThreeDioramaViewportProps> = ({
   const [explodeAmount, setExplodeAmount] = useState(initialExplode);
   const [lightingMood, setLightingMood] = useState<LightingMood>(initialMood);
   const [isAnimating, setIsAnimating] = useState(true);
+  const [filmGrainEnabled, setFilmGrainEnabled] = useState(true);
   const [dockCollapsed, setDockCollapsed] = useState(() =>
     compact || (typeof window !== 'undefined' && window.innerWidth < 640),
   );
@@ -71,6 +79,7 @@ export const ThreeDioramaViewport: React.FC<ThreeDioramaViewportProps> = ({
     explodeAmount,
     lightingMood,
     isAnimating,
+    filmGrainEnabled,
     cameraPresets,
     activePresetId,
   });
@@ -79,6 +88,7 @@ export const ThreeDioramaViewport: React.FC<ThreeDioramaViewportProps> = ({
     explodeAmount,
     lightingMood,
     isAnimating,
+    filmGrainEnabled,
     cameraPresets,
     activePresetId,
   };
@@ -93,6 +103,7 @@ export const ThreeDioramaViewport: React.FC<ThreeDioramaViewportProps> = ({
     applyTheme: (t: DioramaThemeId) => void;
     glideToPreset: (preset: SceneCameraPreset) => void;
     applyMood: (mood: LightingMood) => void;
+    applyFilmGrain: (enabled: boolean) => void;
     wakeLoop: () => void;
   } | null>(null);
 
@@ -192,6 +203,15 @@ export const ThreeDioramaViewport: React.FC<ThreeDioramaViewportProps> = ({
     stars.computeBoundingSphere();
     scene.add(stars);
 
+    // Rising glowing neon specks emitted slowly from the ground plane
+    const risingSpecks = createRisingNeonParticles(
+      160,
+      isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2),
+    );
+    scene.add(risingSpecks.points);
+    let speckOpacityScale = 1.0;
+    let elapsed = 0;
+
     const camera = new THREE.PerspectiveCamera(36, width / height, 0.1, 100);
     const initialPreset = stateRef.current.cameraPresets[0] ?? {
       id: 'iso',
@@ -227,6 +247,24 @@ export const ThreeDioramaViewport: React.FC<ThreeDioramaViewportProps> = ({
     };
     controls.addEventListener('start', handleControlStart);
 
+    const pixelRatio = isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2);
+    const composer = new EffectComposer(renderer);
+    composer.setPixelRatio(pixelRatio);
+    composer.setSize(width, height);
+
+    const renderPass = new RenderPass(scene, camera);
+    const outputPass = new OutputPass();
+    const filmGrainPass = new ShaderPass(FilmGrainShader);
+    composer.addPass(renderPass);
+    composer.addPass(outputPass);
+    composer.addPass(filmGrainPass);
+
+    const syncFilmGrainUniforms = (enabled: boolean, mood: LightingMood) => {
+      const next = computeFilmGrainUniforms({ enabled, mood });
+      filmGrainPass.uniforms.uIntensity.value = next.intensity;
+      filmGrainPass.uniforms.uScanlineIntensity.value = next.scanlineIntensity;
+    };
+
     const applyTheme = (nextTheme: DioramaThemeId) => {
       if (currentDiorama) {
         scene.remove(currentDiorama.root);
@@ -238,6 +276,7 @@ export const ThreeDioramaViewport: React.FC<ThreeDioramaViewportProps> = ({
 
     const applyMood = (mood: LightingMood) => {
       if (mood === 'studio') {
+        speckOpacityScale = 0.55;
         scene.background = bgStudio.clone();
         if (scene.fog instanceof THREE.FogExp2) scene.fog.color.copy(bgStudio);
         hemiLight.color.setHex(0xe0f2fe);
@@ -248,6 +287,7 @@ export const ThreeDioramaViewport: React.FC<ThreeDioramaViewportProps> = ({
         rimLight.color.setHex(0x38bdf8);
         rimLight.intensity = 1.0;
       } else if (mood === 'cyberpunk') {
+        speckOpacityScale = 1.2;
         scene.background = bgCyber.clone();
         if (scene.fog instanceof THREE.FogExp2) scene.fog.color.copy(bgCyber);
         hemiLight.color.setHex(0xf472b6);
@@ -258,6 +298,7 @@ export const ThreeDioramaViewport: React.FC<ThreeDioramaViewportProps> = ({
         rimLight.color.setHex(0x22d3ee);
         rimLight.intensity = 2.1;
       } else {
+        speckOpacityScale = 1.0;
         scene.background = bgSynth.clone();
         if (scene.fog instanceof THREE.FogExp2) scene.fog.color.copy(bgSynth);
         hemiLight.color.setHex(0x7dd3fc);
@@ -268,6 +309,8 @@ export const ThreeDioramaViewport: React.FC<ThreeDioramaViewportProps> = ({
         rimLight.color.setHex(0xec4899);
         rimLight.intensity = 1.4;
       }
+      risingSpecks.update(elapsed, speckOpacityScale);
+      syncFilmGrainUniforms(stateRef.current.filmGrainEnabled, mood);
     };
 
     applyTheme(stateRef.current.theme);
@@ -331,7 +374,6 @@ export const ThreeDioramaViewport: React.FC<ThreeDioramaViewportProps> = ({
     let renderBusy = false;
     let renderDirty = false;
     let lastTime = performance.now();
-    let elapsed = 0;
 
     function afterDraw(cb: () => void) {
       if (disposed) return;
@@ -358,7 +400,9 @@ export const ThreeDioramaViewport: React.FC<ThreeDioramaViewportProps> = ({
     function stepScene(dt: number) {
       if (stateRef.current.isAnimating) {
         elapsed += dt;
+        filmGrainPass.uniforms.uTime.value = elapsed;
         stars.rotation.y = elapsed * 0.04;
+        risingSpecks.update(elapsed, speckOpacityScale);
         if (currentDiorama) {
           for (let i = 0; i < currentDiorama.animatedParts.length; i++) {
             const p = currentDiorama.animatedParts[i];
@@ -425,7 +469,7 @@ export const ThreeDioramaViewport: React.FC<ThreeDioramaViewportProps> = ({
         const dt = Math.min(0.05, (now - lastTime) / 1000);
         lastTime = now;
         stepScene(dt);
-        renderer.render(scene, camera);
+        composer.render();
         const done = () => {
           renderBusy = false;
           if (
@@ -454,7 +498,7 @@ export const ThreeDioramaViewport: React.FC<ThreeDioramaViewportProps> = ({
       const dt = Math.min(0.05, (now - lastTime) / 1000);
       lastTime = now;
       stepScene(dt);
-      renderer.render(scene, camera);
+      composer.render();
       if (isSoftwareGl) afterDraw(tick);
       else frameId = requestAnimationFrame(tick);
     }
@@ -484,6 +528,7 @@ export const ThreeDioramaViewport: React.FC<ThreeDioramaViewportProps> = ({
         camera.aspect = w / h;
         camera.updateProjectionMatrix();
         renderer.setSize(w, h);
+        composer.setSize(w, h);
         if (!stateRef.current.isAnimating) {
           requestSingleRender();
         }
@@ -506,6 +551,12 @@ export const ThreeDioramaViewport: React.FC<ThreeDioramaViewportProps> = ({
       },
       applyMood: (mood) => {
         applyMood(mood);
+        if (!stateRef.current.isAnimating) {
+          requestSingleRender();
+        }
+      },
+      applyFilmGrain: (enabled) => {
+        syncFilmGrainUniforms(enabled, stateRef.current.lightingMood);
         if (!stateRef.current.isAnimating) {
           requestSingleRender();
         }
@@ -538,6 +589,10 @@ export const ThreeDioramaViewport: React.FC<ThreeDioramaViewportProps> = ({
         scene.remove(currentDiorama.root);
         currentDiorama.dispose();
       }
+      filmGrainPass.dispose();
+      outputPass.dispose();
+      composer.dispose();
+      risingSpecks.dispose();
       starGeo.dispose();
       starMat.dispose();
       textures.dispose();
@@ -564,6 +619,11 @@ export const ThreeDioramaViewport: React.FC<ThreeDioramaViewportProps> = ({
   useEffect(() => {
     engineRef.current?.applyMood(lightingMood);
   }, [lightingMood]);
+
+  // React to film grain toggle
+  useEffect(() => {
+    engineRef.current?.applyFilmGrain(filmGrainEnabled);
+  }, [filmGrainEnabled]);
 
   // React to explode slider or animation toggle
   useEffect(() => {
@@ -598,6 +658,7 @@ export const ThreeDioramaViewport: React.FC<ThreeDioramaViewportProps> = ({
       data-testid="scene-canvas-container"
       data-theme={theme}
       data-preset={activePresetId}
+      data-film-grain={filmGrainEnabled ? 'on' : 'off'}
     >
       {/* Dedicated empty mount node for WebGL canvas */}
       <div ref={canvasMountRef} className="absolute inset-0 h-full w-full" />
@@ -732,9 +793,24 @@ export const ThreeDioramaViewport: React.FC<ThreeDioramaViewportProps> = ({
 
               <button
                 type="button"
+                onClick={() => setFilmGrainEnabled((g) => !g)}
+                aria-pressed={filmGrainEnabled}
+                aria-label={filmGrainEnabled ? 'Disable film grain' : 'Enable film grain'}
+                className={`inline-flex items-center gap-1 whitespace-nowrap shrink-0 rounded border px-1.5 py-0.5 text-[11px] transition-colors ${
+                  filmGrainEnabled
+                    ? 'border-fuchsia-400/50 bg-fuchsia-500/20 text-fuchsia-200'
+                    : 'border-slate-700 bg-slate-900 text-slate-400 hover:text-white'
+                }`}
+              >
+                <Film className="h-3 w-3" />
+                <span>Grain</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={() => setIsAnimating((a) => !a)}
                 aria-label={isAnimating ? 'Pause 3D animation' : 'Play 3D animation'}
-                className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[11px] text-slate-200 hover:border-cyan-400/50"
+                className="inline-flex items-center gap-1 whitespace-nowrap shrink-0 rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[11px] text-slate-200 hover:border-cyan-400/50"
               >
                 {isAnimating ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
                 <span>{isAnimating ? 'Pause' : 'Play'}</span>
@@ -747,7 +823,7 @@ export const ThreeDioramaViewport: React.FC<ThreeDioramaViewportProps> = ({
                   onSelectPreset(cameraPresets[0]?.id ?? 'iso');
                 }}
                 aria-label="Reset camera and layers"
-                className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[11px] text-slate-200 hover:border-cyan-400/50"
+                className="inline-flex items-center gap-1 whitespace-nowrap shrink-0 rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[11px] text-slate-200 hover:border-cyan-400/50"
               >
                 <RotateCcw className="h-3 w-3" />
                 <span>Reset</span>

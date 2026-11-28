@@ -1,11 +1,18 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   COLLECTIVE_META,
   COLLECTIVE_ROLES,
   SCENES_DATA,
   type CollectiveRole,
 } from '../data/scenes';
+import { clamp01, computeHeroMorphState } from '../utils/scrollEffects';
 import { ThreeDioramaViewport } from './ThreeDioramaViewport';
+import {
+  HeroParcelOverlay,
+  ParcelTickerBar,
+  PixelParcelMatrixSection,
+} from './ParcelScrollFX';
+import { HeroGlitchShaderCanvas } from './HeroGlitchShaderCanvas';
 
 interface HomeViewProps {
   onExploreScenes: (initialCategory?: string) => void;
@@ -14,64 +21,25 @@ interface HomeViewProps {
   focusMode?: boolean;
 }
 
-/**
- * Stylized chrome-synthwave INCEPTION hero logo matching the reference design
- * (mirrored И, backwards Ǝ, and spinning top perched on the O).
- */
-const HeroWordmark: React.FC = () => (
-  <div className="mb-7 flex flex-col items-center text-center sm:mb-8">
-    <div className="relative inline-flex items-center justify-center select-none">
-      {/* Spinning top floating over the O */}
-      <svg
-        viewBox="0 0 64 52"
-        className="pointer-events-none absolute -top-6 right-[12.5%] h-10 w-12 sm:-top-8 sm:h-12 sm:w-14"
-        aria-hidden="true"
-      >
-        <defs>
-          <linearGradient id="spinTopGrad" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stopColor="#7dd3fc" />
-            <stop offset="55%" stopColor="#a855f7" />
-            <stop offset="100%" stopColor="#f472b6" />
-          </linearGradient>
-        </defs>
-        <g transform="rotate(-14 32 26)">
-          <path d="M32 6 L32 13" stroke="#7dd3fc" strokeWidth="2.5" strokeLinecap="round" />
-          <ellipse cx="32" cy="19" rx="18" ry="6" fill="#1e1b4b" stroke="url(#spinTopGrad)" strokeWidth="2.4" />
-          <path d="M16 21 L32 45 L48 21" fill="url(#spinTopGrad)" fillOpacity="0.82" stroke="#bae6fd" strokeWidth="1.6" />
-          <ellipse cx="32" cy="30" rx="22" ry="6.5" fill="none" stroke="#38bdf8" strokeOpacity="0.55" strokeWidth="1.4" />
-        </g>
-      </svg>
-
-      <h1
-        aria-label="INCEPTION"
-        className="font-display flex items-center justify-center text-[2.35rem] leading-none font-extrabold sm:text-6xl md:text-[4.25rem]"
-      >
-        <span className="inception-wordmark inline-block px-[0.06em]">I</span>
-        <span className="inception-wordmark inline-block scale-x-[-1] px-[0.06em]">N</span>
-        <span className="inception-wordmark inline-block px-[0.06em]">C</span>
-        <span className="inception-wordmark inline-block scale-x-[-1] px-[0.06em]">E</span>
-        <span className="inception-wordmark inline-block tracking-[0.12em] pl-[0.06em]">PTION</span>
-      </h1>
-    </div>
-
-    <p className="mt-2.5 text-lg font-semibold italic tracking-wide text-slate-100 drop-shadow-[0_2px_12px_rgba(236,72,153,0.35)] sm:text-2xl">
-      {COLLECTIVE_META.tagline}
-    </p>
-  </div>
-);
+const ROLE_ASSET_MAP: Record<CollectiveRole['id'], string> = {
+  architect: '/assets/sliced/role-architect.png',
+  tester: '/assets/sliced/role-tester.png',
+  creator: '/assets/sliced/role-creator.png',
+};
 
 /**
  * Chamfered top-left tab header matching the reference panel frames.
  */
 const ChamferTab: React.FC<{ label: string; rightNote?: string }> = ({ label, rightNote }) => (
-  <div className="mb-4 flex items-center justify-between gap-3">
-    <span className="inline-block rounded-br-lg border-r border-b border-cyan-400/45 bg-[#121a3a] px-3.5 py-1 font-display text-xs font-bold tracking-wider text-cyan-100 uppercase">
+  <div className="mb-3.5 flex items-center justify-between gap-3">
+    <span className="inline-block rounded-br-xl border-r border-b border-cyan-300/55 bg-gradient-to-r from-[#243462]/90 to-[#152044]/90 px-4 py-1 font-display text-xs font-bold tracking-wider text-slate-100 uppercase shadow-[0_2px_10px_rgba(56,189,248,0.2)] sm:text-sm">
       {label}
     </span>
-    <div className="flex items-center gap-2 pr-2" aria-hidden="true">
-      {rightNote && <span className="font-mono-tabular text-[11px] text-slate-400">{rightNote}</span>}
-      <span className="h-[2px] w-8 bg-cyan-400/40" />
-      <span className="h-[2px] w-3 bg-pink-400/50" />
+    <div className="flex items-center gap-1.5 pr-3" aria-hidden="true">
+      {rightNote && <span className="font-mono-tabular text-[11px] text-cyan-300/80">{rightNote}</span>}
+      <span className="h-[2px] w-7 bg-cyan-400/40" />
+      <span className="h-[2px] w-2.5 bg-cyan-300/50" />
+      <span className="h-[2px] w-2 bg-pink-400/55" />
     </div>
   </div>
 );
@@ -85,7 +53,7 @@ const TripleChevron: React.FC = () => (
       d="M2 2 L9 9 L2 16"
       fill="none"
       stroke="#38bdf8"
-      strokeWidth="2.2"
+      strokeWidth="2.3"
       strokeLinecap="round"
       strokeLinejoin="round"
     />
@@ -93,7 +61,7 @@ const TripleChevron: React.FC = () => (
       d="M9 2 L16 9 L9 16"
       fill="none"
       stroke="#a855f7"
-      strokeWidth="2.2"
+      strokeWidth="2.3"
       strokeLinecap="round"
       strokeLinejoin="round"
     />
@@ -101,87 +69,12 @@ const TripleChevron: React.FC = () => (
       d="M16 2 L23 9 L16 16"
       fill="none"
       stroke="#f472b6"
-      strokeWidth="2.2"
+      strokeWidth="2.3"
       strokeLinecap="round"
       strokeLinejoin="round"
     />
   </svg>
 );
-
-/**
- * Rich role avatar illustrations matching the 3 characters in ROLE LINEUP.
- */
-const RoleIllustration: React.FC<{ roleId: CollectiveRole['id'] }> = ({ roleId }) => {
-  if (roleId === 'architect') {
-    return (
-      <svg viewBox="0 0 80 80" className="h-16 w-16 shrink-0 sm:h-20 sm:w-20" aria-hidden="true">
-        <defs>
-          <pattern id="archGrid" width="8" height="8" patternUnits="userSpaceOnUse">
-            <path d="M 8 0 L 0 0 0 8" fill="none" stroke="#38bdf8" strokeOpacity="0.22" strokeWidth="0.7" />
-          </pattern>
-        </defs>
-        <rect x="6" y="8" width="68" height="64" rx="10" fill="url(#archGrid)" stroke="#38bdf8" strokeOpacity="0.35" />
-        {/* Drafting triangle */}
-        <path d="M46 18 L66 18 L66 38 Z" fill="none" stroke="#38bdf8" strokeWidth="2" />
-        <path d="M52 54 L66 30 L72 58 Z" fill="none" stroke="#60a5fa" strokeWidth="1.8" />
-        {/* Character */}
-        <path d="M22 68 C22 54 50 54 50 68 Z" fill="#334155" stroke="#7dd3fc" strokeWidth="1.5" />
-        <circle cx="36" cy="37" r="11" fill="#f1c7a5" />
-        <path d="M25 35 C25 23 47 23 47 35 C44 29 28 29 25 35 Z" fill="#475569" />
-        <path d="M26 39 C26 47 46 47 46 39 C44 45 28 45 26 39 Z" fill="#475569" />
-        <circle cx="32" cy="36" r="1.4" fill="#0f172a" />
-        <circle cx="40" cy="36" r="1.4" fill="#0f172a" />
-        {/* Crossed ruler */}
-        <path d="M10 48 L26 64 M26 48 L10 64" stroke="#f472b6" strokeWidth="3.5" strokeLinecap="round" />
-      </svg>
-    );
-  }
-  if (roleId === 'tester') {
-    return (
-      <svg viewBox="0 0 80 80" className="h-16 w-16 shrink-0 sm:h-20 sm:w-20" aria-hidden="true">
-        <rect x="8" y="14" width="64" height="36" rx="6" fill="#0f172a" stroke="#ec4899" strokeOpacity="0.45" />
-        <polyline
-          points="14,42 26,32 36,36 48,22 64,28"
-          fill="none"
-          stroke="#f472b6"
-          strokeWidth="2"
-        />
-        {/* Character */}
-        <path d="M24 68 C24 53 56 53 56 68 Z" fill="#1e3a8a" stroke="#38bdf8" strokeWidth="1.5" />
-        <circle cx="40" cy="36" r="11" fill="#f1c7a5" />
-        <path d="M29 33 C29 21 51 21 51 33 C47 28 33 28 29 33 Z" fill="#334155" />
-        <path d="M30 38 C30 46 50 46 50 38 C47 44 33 44 30 38 Z" fill="#334155" />
-        <circle cx="36" cy="35" r="1.4" fill="#0f172a" />
-        <circle cx="44" cy="35" r="1.4" fill="#0f172a" />
-        {/* Dual gamepads */}
-        <rect x="10" y="54" width="24" height="14" rx="6" fill="#38bdf8" stroke="#bae6fd" strokeWidth="1.2" />
-        <rect x="46" y="54" width="24" height="14" rx="6" fill="#94a3b8" stroke="#e2e8f0" strokeWidth="1.2" />
-        <circle cx="28" cy="61" r="2" fill="#0f172a" />
-        <circle cx="64" cy="61" r="2" fill="#ec4899" />
-      </svg>
-    );
-  }
-  return (
-    <svg viewBox="0 0 80 80" className="h-16 w-16 shrink-0 sm:h-20 sm:w-20" aria-hidden="true">
-      <rect x="10" y="14" width="24" height="22" rx="4" fill="#0f172a" stroke="#38bdf8" strokeOpacity="0.4" />
-      {/* VR Headset icon top-right */}
-      <rect x="48" y="14" width="24" height="15" rx="4" fill="#e2e8f0" stroke="#38bdf8" strokeWidth="1.5" />
-      <rect x="52" y="18" width="16" height="7" rx="2" fill="#0f172a" />
-      {/* Character */}
-      <path d="M24 68 C24 53 56 53 56 68 Z" fill="#334155" stroke="#a855f7" strokeWidth="1.5" />
-      <circle cx="40" cy="36" r="11" fill="#f1c7a5" />
-      <path d="M29 33 C29 20 51 20 51 33 C47 28 33 28 29 33 Z" fill="#334155" />
-      <path d="M30 38 C30 46 50 46 50 38 C47 44 33 44 30 38 Z" fill="#334155" />
-      <circle cx="36" cy="35" r="1.4" fill="#0f172a" />
-      <circle cx="44" cy="35" r="1.4" fill="#0f172a" />
-      {/* Cameras */}
-      <rect x="10" y="52" width="22" height="16" rx="3" fill="#1e293b" stroke="#38bdf8" strokeWidth="1.5" />
-      <circle cx="21" cy="60" r="4.5" fill="#0f172a" stroke="#7dd3fc" strokeWidth="1.5" />
-      <rect x="48" y="54" width="22" height="15" rx="3" fill="#1e293b" stroke="#ec4899" strokeWidth="1.5" />
-      <circle cx="59" cy="61.5" r="4.2" fill="#0f172a" stroke="#f472b6" strokeWidth="1.5" />
-    </svg>
-  );
-};
 
 export const HomeView: React.FC<HomeViewProps> = ({
   onExploreScenes,
@@ -190,33 +83,89 @@ export const HomeView: React.FC<HomeViewProps> = ({
   focusMode = false,
 }) => {
   const featuredScene = SCENES_DATA[0];
+  const [showLive3D, setShowLive3D] = useState(false);
   const [presetId, setPresetId] = useState(featuredScene.cameraPresets[0].id);
   const [selectedPropId, setSelectedPropId] = useState<string | null>(null);
+  const [scrollY, setScrollY] = useState(0);
+  const [manualScatter, setManualScatter] = useState(false);
+
+  useEffect(() => {
+    let rafId = 0;
+    const onScroll = () => {
+      if (rafId) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = 0;
+        setScrollY(Math.round(window.scrollY));
+      });
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    onScroll();
+    return () => {
+      window.removeEventListener('scroll', onScroll);
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, []);
+
+  const morph = useMemo(() => computeHeroMorphState(scrollY), [scrollY]);
+  const matrixAssembleProgress = useMemo(() => clamp01((scrollY - 110) / 260), [scrollY]);
+
+  const heroOpacityClass =
+    morph.logoOpacity > 0.78
+      ? 'opacity-100 scale-100'
+      : morph.logoOpacity > 0.48
+        ? 'opacity-75 scale-[0.98]'
+        : morph.logoOpacity > 0.2
+          ? 'opacity-40 scale-95'
+          : 'opacity-10 scale-90';
 
   return (
-    <main className="relative z-10 mx-auto max-w-5xl px-4 pt-6 pb-8 sm:px-6 sm:pt-8">
-      {/* Centered Hero Logo & Tagline matching reference screenshot */}
-      <HeroWordmark />
+    <main
+      className="relative z-10 mx-auto max-w-[960px] px-4 pt-5 pb-6 sm:px-6 sm:pt-7"
+      data-scroll-progress={morph.progress.toFixed(2)}
+    >
+      {/* Sticky Scroll-Triggered Letter-Assembly & Pixel-Parcel Marquee */}
+      <ParcelTickerBar
+        morph={morph}
+        onSelectScene={onSelectScene}
+        onScrollTop={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+      />
 
-      {/* Main 2-Column Layout matching reference screenshot */}
-      <div className="grid grid-cols-1 items-stretch gap-5 lg:grid-cols-12 lg:gap-6">
-        {/* LEFT COLUMN: Core Statement + Focus + Bottom-Left 3D Prototype HUD */}
-        <div className="flex flex-col gap-5 lg:col-span-6">
+      {/* Sliced Metallic Chrome INCEPTION Hero Logo + Custom GLSL Glitch Backdrop */}
+      <div className="relative mb-6 flex flex-col items-center text-center sm:mb-7">
+        <HeroGlitchShaderCanvas scrollProgress={morph.progress} />
+        <h1 className="sr-only">INCEPTION</h1>
+        <div className="relative z-10 w-full max-w-[540px] sm:max-w-[620px]">
+          <img
+            src="/assets/sliced/hero-inception.png"
+            alt="INCEPTION logo with spinning top emblem"
+            className={`w-full select-none object-contain transition-all duration-200 ${heroOpacityClass}`}
+          />
+          <HeroParcelOverlay morph={morph} />
+        </div>
+        <p className="relative z-10 -mt-1 text-lg font-bold italic tracking-wide text-white drop-shadow-[0_2px_14px_rgba(236,72,153,0.4)] sm:text-[1.85rem] sm:leading-tight">
+          {COLLECTIVE_META.tagline}
+        </p>
+      </div>
+
+      {/* Main 2-Column Layout matching the reference artwork */}
+      <div className="grid grid-cols-1 items-stretch gap-4 lg:grid-cols-12 lg:gap-5">
+        {/* LEFT COLUMN: Core Statement + Focus + Holographic HUD (with Live 3D toggle) */}
+        <div className="flex flex-col gap-4 lg:col-span-6">
           {/* 1. CORE STATEMENT */}
-          <section className="cyber-panel overflow-hidden rounded-xl pb-6">
+          <section className="cyber-panel overflow-hidden rounded-xl pb-5">
             <ChamferTab label="Core Statement" rightNote={focusMode ? 'R&D Lab' : undefined} />
             <div className="px-5 sm:px-6">
-              <h2 className="font-display text-base font-bold tracking-wide text-cyan-200 uppercase sm:text-lg">
+              <h2 className="font-display text-base font-bold tracking-wide text-cyan-300 uppercase sm:text-[1.05rem]">
                 {COLLECTIVE_META.missionTitle}
               </h2>
-              <p className="mt-2.5 text-sm leading-relaxed text-slate-200">
+              <p className="mt-2 text-sm leading-snug text-slate-100 sm:text-[15px]">
                 {COLLECTIVE_META.missionBody}
               </p>
-              <div className="mt-5">
+              <div className="mt-4">
                 <button
                   type="button"
                   onClick={() => onExploreScenes()}
-                  className="cyber-cta min-h-[42px] rounded-md px-5 py-2.5 font-display text-xs font-bold tracking-wider text-white uppercase transition-all"
+                  className="cyber-cta min-h-[40px] rounded-xl px-5 py-2 font-display text-xs font-bold tracking-wider text-white uppercase transition-all"
                 >
                   Explore Scenes
                 </button>
@@ -225,85 +174,123 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </section>
 
           {/* 2. FOCUS */}
-          <section className="cyber-panel overflow-hidden rounded-xl pb-6">
+          <section className="cyber-panel overflow-hidden rounded-xl pb-5">
             <ChamferTab label="Focus" />
             <div className="px-5 sm:px-6">
-              <h2 className="font-display text-sm font-bold tracking-wide text-cyan-200 uppercase sm:text-base">
+              <h2 className="font-display text-sm font-bold tracking-wide text-cyan-300 uppercase sm:text-[15px]">
                 {COLLECTIVE_META.focusTitle}
               </h2>
-              <ul className="mt-3.5 space-y-2.5">
+              <ul className="mt-3 space-y-2">
                 {COLLECTIVE_META.focusPillars.map((pillar, idx) => (
-                    <li key={pillar}>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onExploreScenes(
-                            idx === 0 ? 'All' : idx === 1 ? 'Games' : idx === 2 ? 'Art' : 'Events',
-                          )
-                        }
-                        className="group flex w-full items-center gap-3 rounded-md px-1 py-1 text-left text-base font-semibold italic text-slate-100 transition-colors hover:bg-white/[0.04] hover:text-cyan-200 sm:text-lg"
-                      >
-                        <TripleChevron />
-                        <span>{pillar}</span>
-                      </button>
-                    </li>
-                  ))}
+                  <li key={pillar}>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onExploreScenes(
+                          idx === 0 ? 'All' : idx === 1 ? 'Games' : idx === 2 ? 'Art' : 'Events',
+                        )
+                      }
+                      className="group flex w-full items-center gap-3 rounded-md px-1 py-0.5 text-left text-base font-bold italic text-white transition-colors hover:bg-white/[0.04] hover:text-cyan-200 sm:text-[1.18rem]"
+                    >
+                      <TripleChevron />
+                      <span>{pillar}</span>
+                    </button>
+                  </li>
+                ))}
               </ul>
             </div>
           </section>
 
-          {/* 3. BOTTOM-LEFT HOLOGRAPHIC 3D PREVIEW HUD (aligns bottom with Approach card) */}
-          <section className="cyber-panel relative flex flex-1 flex-col justify-between overflow-hidden rounded-xl border-pink-500/30 p-3.5">
-            <div className="mb-2 flex items-center justify-between gap-2 px-1">
-              <div className="min-w-0">
-                <p className="truncate font-display text-xs font-bold tracking-wider text-cyan-200 uppercase">
-                  {featuredScene.title} ({featuredScene.coords.x}, {featuredScene.coords.y})
-                </p>
+          {/* 3. BOTTOM-LEFT HOLOGRAPHIC HUD / INTERACTIVE 3D PREVIEW */}
+          <section className="cyber-panel relative flex flex-1 flex-col justify-between overflow-hidden rounded-xl border-pink-500/30 p-2.5">
+            {showLive3D ? (
+              <div className="flex flex-1 flex-col justify-between">
+                <div className="mb-2 flex items-center justify-between gap-2 px-1">
+                  <p className="truncate font-display text-xs font-bold tracking-wider text-cyan-200 uppercase">
+                    {featuredScene.title} ({featuredScene.coords.x}, {featuredScene.coords.y})
+                  </p>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setShowLive3D(false)}
+                      className="rounded border border-slate-600 bg-slate-900/90 px-2 py-0.5 text-[11px] font-medium text-slate-300 hover:text-white"
+                    >
+                      HUD View
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onSelectScene(featuredScene.id)}
+                      className="rounded border border-cyan-400/40 bg-cyan-500/15 px-2 py-0.5 text-[11px] font-semibold text-cyan-200 hover:bg-cyan-500/30 hover:text-white"
+                    >
+                      Inspect 3D
+                    </button>
+                  </div>
+                </div>
+                <ThreeDioramaViewport
+                  theme={featuredScene.dioramaTheme}
+                  sceneTitle={featuredScene.title}
+                  cameraPresets={featuredScene.cameraPresets}
+                  activePresetId={presetId}
+                  onSelectPreset={setPresetId}
+                  interactiveProps={featuredScene.interactiveProps}
+                  selectedPropId={selectedPropId}
+                  onSelectProp={setSelectedPropId}
+                  compact
+                />
               </div>
-              <button
-                type="button"
-                onClick={() => onSelectScene(featuredScene.id)}
-                className="shrink-0 rounded border border-cyan-400/40 bg-cyan-500/15 px-2.5 py-1 text-[11px] font-semibold text-cyan-200 transition-colors hover:bg-cyan-500/30 hover:text-white"
-              >
-                Inspect 3D Scene
-              </button>
-            </div>
-            <ThreeDioramaViewport
-              theme={featuredScene.dioramaTheme}
-              sceneTitle={featuredScene.title}
-              cameraPresets={featuredScene.cameraPresets}
-              activePresetId={presetId}
-              onSelectPreset={setPresetId}
-              interactiveProps={featuredScene.interactiveProps}
-              selectedPropId={selectedPropId}
-              onSelectProp={setSelectedPropId}
-              compact
-            />
+            ) : (
+              <div className="relative flex-1 overflow-hidden rounded-lg">
+                <img
+                  src="/assets/sliced/hud-wireframe.png"
+                  alt="Holographic R&D prototype schematic HUD"
+                  className="h-full min-h-[210px] w-full rounded-lg object-cover"
+                />
+                <div className="absolute right-2.5 bottom-2.5 flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowLive3D(true)}
+                    className="rounded-md border border-cyan-400/45 bg-[#080d24]/90 px-2.5 py-1 font-display text-[11px] font-semibold tracking-wider text-cyan-200 uppercase transition-colors hover:border-pink-400/60 hover:text-white"
+                  >
+                    Live 3D Preview
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onSelectScene(featuredScene.id)}
+                    className="rounded-md border border-pink-400/45 bg-[#120b28]/90 px-2.5 py-1 font-display text-[11px] font-semibold tracking-wider text-pink-200 uppercase transition-colors hover:border-cyan-400/60 hover:text-white"
+                  >
+                    Inspect Scene
+                  </button>
+                </div>
+              </div>
+            )}
           </section>
         </div>
 
         {/* RIGHT COLUMN: Role Lineup + Approach */}
-        <div className="flex flex-col gap-5 lg:col-span-6">
+        <div className="flex flex-col gap-4 lg:col-span-6">
           {/* 1. ROLE LINEUP */}
-          <section className="cyber-panel flex flex-1 flex-col overflow-hidden rounded-xl pb-6">
+          <section className="cyber-panel flex flex-1 flex-col overflow-hidden rounded-xl pb-5">
             <ChamferTab label="Role Lineup" />
-            <div className="flex flex-1 flex-col justify-between gap-4 px-5 sm:px-6">
+            <div className="flex flex-1 flex-col justify-evenly gap-3 px-4 sm:px-5">
               {COLLECTIVE_ROLES.map((role) => (
                 <button
                   key={role.id}
                   type="button"
                   onClick={() => onOpenJoinModal(role.id)}
-                  className="group flex w-full items-center gap-3 rounded-lg p-2 text-left transition-colors hover:bg-white/[0.04] sm:gap-4"
+                  className="group flex w-full items-center gap-3 rounded-xl p-1.5 text-left transition-colors hover:bg-white/[0.04] sm:gap-4"
                 >
-                  <span className="self-start pt-1 font-display text-xl font-bold text-cyan-300">
-                    {role.number}
-                  </span>
-                  <RoleIllustration roleId={role.id} />
+                  <span className="sr-only">{role.number}</span>
+                  <img
+                    src={ROLE_ASSET_MAP[role.id]}
+                    alt=""
+                    aria-hidden="true"
+                    className="h-24 w-[104px] shrink-0 object-contain transition-transform duration-200 group-hover:scale-[1.03] sm:h-[124px] sm:w-[136px]"
+                  />
                   <div className="min-w-0 flex-1">
-                    <h3 className="font-display text-sm font-bold tracking-wide text-cyan-200 uppercase transition-colors group-hover:text-white sm:text-base">
+                    <h3 className="font-display text-sm font-bold tracking-wide text-cyan-300 uppercase transition-colors group-hover:text-white sm:text-base">
                       {role.title}
                     </h3>
-                    <p className="mt-1 text-xs leading-relaxed text-slate-200 sm:text-sm">
+                    <p className="mt-1 text-xs leading-snug text-slate-100 sm:text-sm">
                       {role.subtitle}
                     </p>
                   </div>
@@ -313,20 +300,20 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </section>
 
           {/* 2. APPROACH */}
-          <section className="cyber-panel shrink-0 overflow-hidden rounded-xl pb-6">
+          <section className="cyber-panel shrink-0 overflow-hidden rounded-xl pb-5">
             <ChamferTab label="Approach" />
             <div className="px-5 sm:px-6">
-              <h2 className="font-display text-base font-bold tracking-wide text-cyan-200 uppercase sm:text-lg">
+              <h2 className="font-display text-base font-bold tracking-wide text-cyan-300 uppercase sm:text-[1.05rem]">
                 {COLLECTIVE_META.approachTitle}
               </h2>
-              <p className="mt-2.5 text-sm leading-relaxed text-slate-200">
+              <p className="mt-2 text-sm leading-snug text-slate-100 sm:text-[15px]">
                 {COLLECTIVE_META.approachBody}
               </p>
               <div className="mt-5">
                 <button
                   type="button"
                   onClick={() => onOpenJoinModal()}
-                  className="cyber-cta min-h-[42px] rounded-md px-6 py-2.5 font-display text-xs font-bold tracking-wider text-white uppercase transition-all"
+                  className="cyber-cta min-h-[40px] rounded-xl px-6 py-2 font-display text-xs font-bold tracking-wider text-white uppercase transition-all"
                 >
                   Join R&amp;D
                 </button>
@@ -335,6 +322,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </section>
         </div>
       </div>
+
+      {/* Dynamic Scroll-Assembled Pixel-Parcel Wordmark Matrix */}
+      <PixelParcelMatrixSection
+        assembleProgress={matrixAssembleProgress}
+        isManualScattered={manualScatter}
+        onToggleAssemble={() => setManualScatter((v) => !v)}
+      />
     </main>
   );
 };
