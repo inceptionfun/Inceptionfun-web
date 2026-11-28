@@ -1,0 +1,8 @@
+{
+  "name": "INCEPTION — InceptionFun Metaverse R&D Collective",
+  "description": "Interactive metaverse R&D collective showcase and Three.js 3D Decentraland scene explorer.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
